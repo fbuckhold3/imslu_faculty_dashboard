@@ -120,11 +120,16 @@ filter_since_date <- function(data, date_col = "fac_eval_date", since = NULL) {
 
   raw <- data[[date_col]]
 
-  # Normalise to Date (REDCap numeric YYYYM -> first of that month)
+  # Normalise to Date. Numeric dates follow the same YYYYMM convention as
+  # assign_academic_year() (floor/100 = year, %%100 = month). Guard against
+  # malformed values so one bad row yields NA (excluded) rather than throwing
+  # and aborting the whole report render.
   if (is.numeric(raw)) {
     yr     <- floor(raw / 100)
     mo     <- raw %% 100
-    parsed <- as.Date(ifelse(is.na(raw), NA, sprintf("%04d-%02d-01", yr, mo)))
+    ok     <- !is.na(raw) & mo >= 1 & mo <= 12 & yr >= 1900 & yr <= 2200
+    parsed <- as.Date(rep(NA_real_, length(raw)), origin = "1970-01-01")
+    if (any(ok)) parsed[ok] <- as.Date(sprintf("%04d-%02d-01", yr[ok], mo[ok]))
   } else {
     parsed <- suppressWarnings(as.Date(raw))
   }
