@@ -1,10 +1,13 @@
 ---
 title: "Faculty Teaching Report"
-subtitle: "Academic Year 2025–2026"
+subtitle: "Resident Teaching Feedback"
 params:
   record_id: 1
-  faculty_rds: ""    # path to pre-fetched faculty RDS (passed by send_faculty_reports.R)
-  rdm_rds: ""        # path to pre-fetched RDM RDS
+  faculty_rds: ""      # path to pre-fetched faculty RDS (passed by send_faculty_reports.R)
+  rdm_rds: ""          # path to pre-fetched RDM RDS
+  window_start: ""     # reporting window: "YYYY-MM-DD" (since last report),
+                       # "all" (first report / bootstrap), or "" (interactive:
+                       # fall back to current academic year)
 format:
   html:
     self-contained: true
@@ -89,17 +92,40 @@ fac_eval <- rdm_data$faculty_evaluation |>
 assessment <- rdm_data$assessment |>
   mutate(ass_faculty = clean_faculty_names(ass_faculty))
 
-# Current-year evals for this faculty
+# ── Reporting window ─────────────────────────────────────────────────────────
+# "Current period" is the window since this faculty member's last report,
+# supplied by send_faculty_reports.R as params$window_start:
+#   "<YYYY-MM-DD>" — evals received strictly after that date (since last report)
+#   "all"          — every dated eval (this faculty's first / bootstrap report)
+#   ""             — interactive render: fall back to the current academic year
+ws_param <- params$window_start
+if (identical(ws_param, "all")) {
+  window_start <- as.Date(NA); use_window <- TRUE
+  period_label <- "all evaluations to date"
+} else if (nchar(ws_param) > 0) {
+  window_start <- as.Date(ws_param); use_window <- TRUE
+  period_label <- paste0("since ", format(window_start, "%b %Y"))
+} else {
+  window_start <- as.Date(NA); use_window <- FALSE
+  period_label <- current_year
+}
+
+# Filter a fac_eval frame to the current reporting period (window or academic year).
+period_filter <- function(df) {
+  if (use_window) filter_since_date(df, "fac_eval_date", since = window_start)
+  else            filter_by_academic_year(df, date_col = "fac_eval_date", year = current_year)
+}
+
+# Current-period evals for this faculty
 my_evals_curr <- fac_eval |>
   filter(fac_fell_name == fac_name) |>
-  filter_by_academic_year(date_col = "fac_eval_date", year = current_year)
+  period_filter()
 
 n_evals       <- nrow(my_evals_curr)
 meets_threshold <- n_evals >= MIN_EVALUATIONS
 
 # Dept-wide evals this year (all faculty) for comparison
-dept_evals_curr <- fac_eval |>
-  filter_by_academic_year(date_col = "fac_eval_date", year = current_year)
+dept_evals_curr <- fac_eval |> period_filter()
 
 # ── Assessment counts ──────────────────────────────────────────────────────────
 assess_stats <- get_faculty_assessment_stats(
@@ -141,7 +167,7 @@ div_faculty_names <- faculty_data |>
 
 div_evals_curr <- fac_eval |>
   filter(fac_fell_name %in% div_faculty_names) |>
-  filter_by_academic_year(date_col = "fac_eval_date", year = current_year)
+  period_filter()
 
 div_means <- calculate_faculty_eval_means(div_evals_curr, domains = PRIMARY_EVAL_DOMAINS)
 
@@ -218,7 +244,8 @@ feedback <- list(
   plus  = feedback_raw$plus[sample(nrow(feedback_raw$plus)),],
   delta = feedback_raw$delta[sample(nrow(feedback_raw$delta)),]
 )
-MIN_COMMENTS <- 3   # minimum free-text entries to display
+MIN_COMMENTS <- 5   # minimum free-text entries to display (raised from 3 to
+                    # match MIN_EVALUATIONS and further limit resident traceability)
 
 # ── Historical free-text feedback (undated legacy) ─────────────────────────────
 feedback_hist_raw <- get_faculty_feedback(
@@ -259,7 +286,7 @@ assess_vs_avg <- if (!is.na(dept_assess_avg) && !is.na(n_assess)) {
 overall_label <- if (is.na(my_overall)) "—" else sprintf("%.1f / 5", my_overall)
 
 boxes <- list(
-  list(val = as.character(n_evals),  lbl = "Evaluations Received", sub = current_year, col = "#2c7bb6"),
+  list(val = as.character(n_evals),  lbl = "Evaluations Received", sub = period_label, col = "#2c7bb6"),
   list(val = overall_label,          lbl = "Overall Rating",        sub = "out of 5.0", col = "#2c7bb6"),
   list(val = as.character(n_assess), lbl = "Assessments Given",     sub = current_year, col = "#2c7bb6")
 )
@@ -393,9 +420,9 @@ Assessments include all forms submitted with your name in the current academic y
 knitr::asis_output(if (!meets_threshold) {
   sprintf(
     '<div style="background:#fff8e1;border-left:4px solid #f0ad4e;border-radius:4px;padding:0.85rem 1.1rem;margin-bottom:1rem;">
-      <strong>Insufficient Data</strong> — %d evaluation%s received in %s. A minimum of %d is required to display scores. Ratings will appear once enough evaluations are collected.
+      <strong>Insufficient Data</strong> — %d evaluation%s in this reporting period (%s). A minimum of %d is required to display scores. Ratings will appear once enough evaluations are collected.
     </div>',
-    n_evals, if (n_evals == 1) "" else "s", current_year, MIN_EVALUATIONS
+    n_evals, if (n_evals == 1) "" else "s", period_label, MIN_EVALUATIONS
   )
 } else "")
 ```
@@ -428,10 +455,10 @@ if (meets_threshold && !is.na(my_overall)) {
         <div style="color:#555;font-weight:500;margin-top:0.2rem;">%s</div>
         <div style="font-size:0.82rem;color:#777;margin-top:0.3rem;">%s</div>
         <div style="font-size:0.82rem;color:#777;margin-top:0.1rem;">%s</div>
-        <div style="font-size:0.82rem;color:#888;margin-top:0.15rem;">This year: %d evaluations</div>
+        <div style="font-size:0.82rem;color:#888;margin-top:0.15rem;">In this period: %d evaluations</div>
       </div>
     </div>',
-    my_overall, current_year,
+    my_overall, period_label,
     overall_text,
     hist_line,
     all_time_line,
@@ -693,7 +720,7 @@ if (meets_threshold && nrow(comparison) > 0) {
   diff_colors <- if_else(comparison$difference >= 0, "#1a9641", "#d7191c", missing = "#555")
 
   kable(tbl, align = c("l", "c", "c", "c", "c", "c", "c", "c"),
-        caption = paste0("Domain scores — ", current_year,
+        caption = paste0("Domain scores — ", period_label,
                          ". Historical = undated legacy evaluations (pre-migration). ",
                          "Prior Years = dated evaluations from earlier academic years.")) |>
     kableExtra::kable_styling(bootstrap_options = c("striped", "hover", "condensed"),

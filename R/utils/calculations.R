@@ -101,6 +101,43 @@ filter_by_academic_year <- function(data, date_col = "fac_eval_date", year = "cu
     filter(!is.na(academic_year) & academic_year == year)
 }
 
+#' Filter evaluations to those dated strictly after a cutoff ("since last report")
+#'
+#' Complements filter_by_academic_year() for the accumulate-since-last-report
+#' model (see R/utils/report_log.R). Records whose date is NA or unparseable are
+#' EXCLUDED — undated/legacy feedback cannot be placed in a reporting window and
+#' is surfaced separately as historical context. Handles both REDCap numeric
+#' YYYYM dates and standard Date / character dates.
+#'
+#' @param data Data frame with a date column
+#' @param date_col Name of the date column (default "fac_eval_date")
+#' @param since A Date (or value coercible to Date). Keeps records with
+#'   date > since. If NULL or NA (e.g. a faculty member never reported before),
+#'   keeps every record that has a parseable date — the all-time bootstrap.
+#' @return Filtered data frame
+filter_since_date <- function(data, date_col = "fac_eval_date", since = NULL) {
+  if (!date_col %in% names(data) || nrow(data) == 0) return(data)
+
+  raw <- data[[date_col]]
+
+  # Normalise to Date (REDCap numeric YYYYM -> first of that month)
+  if (is.numeric(raw)) {
+    yr     <- floor(raw / 100)
+    mo     <- raw %% 100
+    parsed <- as.Date(ifelse(is.na(raw), NA, sprintf("%04d-%02d-01", yr, mo)))
+  } else {
+    parsed <- suppressWarnings(as.Date(raw))
+  }
+
+  if (is.null(since) || all(is.na(since))) {
+    # Never-reported bootstrap: everything with a usable date
+    return(data[!is.na(parsed), , drop = FALSE])
+  }
+
+  since <- as.Date(since)
+  data[!is.na(parsed) & parsed > since, , drop = FALSE]
+}
+
 #' Apply time delay filter to protect faculty privacy
 #'
 #' @param data Data frame with date column

@@ -19,6 +19,9 @@ config.yml
 data/
 *.rds
 *.csv
+# Exception: the report accumulation log is state, not PHI (faculty names +
+# dates + counts only) — committed so its history is an audit trail.
+!state/report_log.csv
 
 # OS specific
 .DS_Store
