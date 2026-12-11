@@ -83,10 +83,15 @@ Three manual steps, roughly twice a year:
    the faculty assessments for the period, de-identifies them (section 2), and
    writes the per-faculty AI synthesis to `data/synthesis_cache.rds`.
 2. **Render + stage** — `reports/send_faculty_reports.R` pulls the faculty
-   roster and rating data fresh from REDCap, renders the Quarto templates to
-   HTML (individual, division, fellowship, and the leadership/PD dashboard),
-   and writes everything plus `manifest.csv` / `manifest.xlsx` to a dated run
-   folder.
+   roster and rating data fresh from REDCap. For each faculty member it reads
+   `state/report_log.csv`, counts the evaluations received since their last
+   report, and **holds** anyone below the 5-evaluation threshold (section 1);
+   the rest are rendered and their log entry is stamped with the run date. It
+   renders the Quarto templates to HTML (individual, division, fellowship, and
+   the leadership/PD dashboard), writes everything plus `manifest.csv` /
+   `manifest.xlsx` to a dated run folder, and prints a held-vs-sent summary.
+   Run it with `TEST_MODE <- TRUE` first for a dry run that reports the
+   hold/send decisions without rendering or touching the log.
 3. **Distribute** — the run folder is uploaded to OneDrive by hand, then a
    **Power Automate** flow is triggered. Power Automate reads the `Manifest`
    table in `manifest.xlsx`, routes each file to the right recipient, **sends
