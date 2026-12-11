@@ -37,6 +37,8 @@ if (!file.exists("reports/faculty_report.qmd")) {
 }
 
 source("R/utils/data_processing.R")
+source("R/utils/calculations.R")   # MIN_EVALUATIONS, filter_since_date()
+source("R/utils/report_log.R")     # accumulate-since-last-report state
 
 # ── Configuration ─────────────────────────────────────────────────────────────
 
@@ -116,6 +118,32 @@ pds <- active |>
 message(sprintf("  %d faculty, %d fellows, %d directors, %d fellowship PDs",
                 nrow(faculty), nrow(fellows), nrow(directors), nrow(pds)))
 
+# ── Accumulate-since-last-report state ────────────────────────────────────────
+# Each individual report covers evaluations received since that faculty member's
+# LAST report (state/report_log.csv). A report is generated only once
+# >= MIN_EVALUATIONS new evaluations have accumulated -- however many reporting
+# periods that takes -- so slow-accumulating faculty eventually get a
+# substantive report instead of a perpetually sparse one. Faculty below the
+# threshold are HELD: not rendered, not added to the manifest, not emailed, and
+# not stamped, so their evals carry forward to the next run.
+report_log   <- read_report_log()
+run_date     <- Sys.Date()
+log_stamps   <- list()   # faculty we send this run, to upsert into the log
+held_faculty <- list()   # (name, n_new, window) for the end-of-run summary
+
+fac_eval_clean <- rdm_data$faculty_evaluation |>
+  mutate(fac_fell_name = clean_faculty_names(fac_fell_name))
+
+# New (unreported) eval count + window start for one faculty member.
+count_new_evals <- function(record_id, fac_name_clean) {
+  ws <- report_window_start(report_log, record_id)   # Date, or NA if never reported
+  n  <- fac_eval_clean |>
+    filter(fac_fell_name == fac_name_clean) |>
+    filter_since_date("fac_eval_date", since = ws) |>
+    nrow()
+  list(window_start = ws, n = n)
+}
+
 # ── Helper: render one QMD ────────────────────────────────────────────────────
 render_report <- function(qmd, out_file, params_list, label) {
   if (TEST_MODE) {
@@ -185,17 +213,32 @@ add_manifest <- function(filename, to_email, to_name, cc_email, cc_name,
 message("\n--- Individual faculty reports ---")
 
 for (i in seq_len(nrow(faculty))) {
-  row      <- faculty[i, ]
+  row  <- faculty[i, ]
+  nm   <- clean_faculty_names(row$fac_name)
+  elig <- count_new_evals(row$record_id, nm)
+
+  if (elig$n < MIN_EVALUATIONS) {
+    held_faculty[[length(held_faculty) + 1]] <- tibble(
+      fac_name = row$fac_name, report_type = "individual_faculty", n_new = elig$n,
+      since = if (is.na(elig$window_start)) "never reported" else as.character(elig$window_start)
+    )
+    message(sprintf("  HOLD: %-30s %d new eval%s (need %d)",
+                    row$fac_name, elig$n, if (elig$n == 1) "" else "s", MIN_EVALUATIONS))
+    next
+  }
+
+  ws_param <- if (is.na(elig$window_start)) "all" else as.character(elig$window_start)
   filename <- paste0(safe_filename(row$fac_name), "_report.html")
   out_file <- file.path(dir_individual, filename)
 
   ok <- render_report(
     qmd         = "reports/faculty_report.qmd",
     out_file    = out_file,
-    params_list = list(record_id   = row$record_id,
-                       faculty_rds = tmp_faculty_rds,
-                       rdm_rds     = tmp_rdm_rds),
-    label       = row$fac_name
+    params_list = list(record_id    = row$record_id,
+                       faculty_rds  = tmp_faculty_rds,
+                       rdm_rds      = tmp_rdm_rds,
+                       window_start = ws_param),
+    label       = sprintf("%s (%d new)", row$fac_name, elig$n)
   )
 
   if (ok) {
@@ -209,6 +252,9 @@ for (i in seq_len(nrow(faculty))) {
       division    = row$div_label,
       subfolder   = "individual"
     )
+    log_stamps[[length(log_stamps) + 1]] <- list(
+      record_id = row$record_id, fac_name = row$fac_name, n = elig$n
+    )
   }
 }
 
@@ -216,17 +262,32 @@ for (i in seq_len(nrow(faculty))) {
 message("\n--- Individual fellow reports ---")
 
 for (i in seq_len(nrow(fellows))) {
-  row      <- fellows[i, ]
+  row  <- fellows[i, ]
+  nm   <- clean_faculty_names(row$fac_name)
+  elig <- count_new_evals(row$record_id, nm)
+
+  if (elig$n < MIN_EVALUATIONS) {
+    held_faculty[[length(held_faculty) + 1]] <- tibble(
+      fac_name = row$fac_name, report_type = "individual_fellow", n_new = elig$n,
+      since = if (is.na(elig$window_start)) "never reported" else as.character(elig$window_start)
+    )
+    message(sprintf("  HOLD: %-30s %d new eval%s (need %d)",
+                    row$fac_name, elig$n, if (elig$n == 1) "" else "s", MIN_EVALUATIONS))
+    next
+  }
+
+  ws_param <- if (is.na(elig$window_start)) "all" else as.character(elig$window_start)
   filename <- paste0(safe_filename(row$fac_name), "_report.html")
   out_file <- file.path(dir_individual, filename)
 
   ok <- render_report(
     qmd         = "reports/faculty_report.qmd",
     out_file    = out_file,
-    params_list = list(record_id   = row$record_id,
-                       faculty_rds = tmp_faculty_rds,
-                       rdm_rds     = tmp_rdm_rds),
-    label       = paste("Fellow:", row$fac_name)
+    params_list = list(record_id    = row$record_id,
+                       faculty_rds  = tmp_faculty_rds,
+                       rdm_rds      = tmp_rdm_rds,
+                       window_start = ws_param),
+    label       = sprintf("Fellow: %s (%d new)", row$fac_name, elig$n)
   )
 
   if (ok) {
@@ -240,6 +301,35 @@ for (i in seq_len(nrow(fellows))) {
       division    = row$div_label,
       subfolder   = "individual"
     )
+    log_stamps[[length(log_stamps) + 1]] <- list(
+      record_id = row$record_id, fac_name = row$fac_name, n = elig$n
+    )
+  }
+}
+
+# ── Update the report log + held summary (individual reports only) ────────────
+for (st in log_stamps) {
+  report_log <- stamp_report_log(
+    report_log, rid = st$record_id, fac_name = st$fac_name,
+    reported_through = run_date, n_in_last_report = st$n, run_date = run_date
+  )
+}
+if (TEST_MODE) {
+  message(sprintf("\n[TEST] would stamp %d faculty in report log (through %s)",
+                  length(log_stamps), run_date))
+} else {
+  write_report_log(report_log)
+  message(sprintf("\nReport log updated: %d faculty stamped through %s",
+                  length(log_stamps), run_date))
+}
+
+if (length(held_faculty) > 0) {
+  held_tbl <- bind_rows(held_faculty) |> arrange(desc(n_new))
+  message(sprintf("%d held — below %d new evals, no report this run:",
+                  nrow(held_tbl), MIN_EVALUATIONS))
+  for (i in seq_len(nrow(held_tbl))) {
+    message(sprintf("  %-30s %d new (since %s)",
+                    held_tbl$fac_name[i], held_tbl$n_new[i], held_tbl$since[i]))
   }
 }
 

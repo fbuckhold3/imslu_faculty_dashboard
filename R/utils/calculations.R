@@ -101,6 +101,48 @@ filter_by_academic_year <- function(data, date_col = "fac_eval_date", year = "cu
     filter(!is.na(academic_year) & academic_year == year)
 }
 
+#' Filter evaluations to those dated strictly after a cutoff ("since last report")
+#'
+#' Complements filter_by_academic_year() for the accumulate-since-last-report
+#' model (see R/utils/report_log.R). Records whose date is NA or unparseable are
+#' EXCLUDED — undated/legacy feedback cannot be placed in a reporting window and
+#' is surfaced separately as historical context. Handles both REDCap numeric
+#' YYYYM dates and standard Date / character dates.
+#'
+#' @param data Data frame with a date column
+#' @param date_col Name of the date column (default "fac_eval_date")
+#' @param since A Date (or value coercible to Date). Keeps records with
+#'   date > since. If NULL or NA (e.g. a faculty member never reported before),
+#'   keeps every record that has a parseable date — the all-time bootstrap.
+#' @return Filtered data frame
+filter_since_date <- function(data, date_col = "fac_eval_date", since = NULL) {
+  if (!date_col %in% names(data) || nrow(data) == 0) return(data)
+
+  raw <- data[[date_col]]
+
+  # Normalise to Date. Numeric dates follow the same YYYYMM convention as
+  # assign_academic_year() (floor/100 = year, %%100 = month). Guard against
+  # malformed values so one bad row yields NA (excluded) rather than throwing
+  # and aborting the whole report render.
+  if (is.numeric(raw)) {
+    yr     <- floor(raw / 100)
+    mo     <- raw %% 100
+    ok     <- !is.na(raw) & mo >= 1 & mo <= 12 & yr >= 1900 & yr <= 2200
+    parsed <- as.Date(rep(NA_real_, length(raw)), origin = "1970-01-01")
+    if (any(ok)) parsed[ok] <- as.Date(sprintf("%04d-%02d-01", yr[ok], mo[ok]))
+  } else {
+    parsed <- suppressWarnings(as.Date(raw))
+  }
+
+  if (is.null(since) || all(is.na(since))) {
+    # Never-reported bootstrap: everything with a usable date
+    return(data[!is.na(parsed), , drop = FALSE])
+  }
+
+  since <- as.Date(since)
+  data[!is.na(parsed) & parsed > since, , drop = FALSE]
+}
+
 #' Apply time delay filter to protect faculty privacy
 #'
 #' @param data Data frame with date column
